@@ -155,8 +155,8 @@ if job is not None:
     log_path = pdf_dir / "download_log.csv"
 
     st.caption(f"本次執行資料夾：{job_dir}")
-        query_log = job_dir / "02_篩選報告書_執行紀錄.txt"
-
+    
+    query_log = job_dir / "02_篩選報告書_執行紀錄.txt"
     if query_log.is_file():
         with st.expander("查看查詢紀錄（02）"):
             st.code(query_log.read_text(encoding="utf-8"))
