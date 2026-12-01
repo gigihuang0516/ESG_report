@@ -113,6 +113,7 @@ def load_company_list(file_path):
 
         code_index = headers.index("證券代碼")
         name_index = headers.index("公司名稱")
+        sector_index = headers.index("產業") if "產業" in headers else None
         companies = []
         seen_codes = set()
 
@@ -127,7 +128,12 @@ def load_company_list(file_path):
                 print(f"提醒：Excel 第 {row_number} 列的證券代碼 {code} 重複，已略過。")
                 continue
             seen_codes.add(code)
-            companies.append({"code": code, "name": name})
+            sector = (
+                normalize_cell(values[sector_index])
+                if sector_index is not None and sector_index < len(values)
+                else ""
+            )
+            companies.append({"code": code, "name": name, "sector": sector})
 
         if not companies:
             raise ValueError(
@@ -194,6 +200,62 @@ for index, company in enumerate(companies, start=1):
 
     status_code = ""
     api_count = ""
+    records = result.get("data")
+
+    if result.get("success") and (records is None or isinstance(records, list)):
+            records = list(records or [])
+            has_chinese_pdf = any(
+                isinstance(row, dict)
+                and (
+                    has_valid_uuid(row.get("twFirstReportDownloadId"))
+                    or has_valid_uuid(row.get("twEditReportDownloadId"))
+                )
+                for row in records
+            )
+
+            if not has_chinese_pdf:
+                old_payload = dict(payload)
+                sector = company["sector"]
+                if sector:
+                    old_payload["industryName"] = sector
+                    old_payload["industryNameList"] = [sector]
+
+                response = session.post(
+                    f"{API_URL}/old",
+                    json=old_payload,
+                    timeout=TIMEOUT_SECONDS,
+                )
+                status_code = response.status_code
+                response.raise_for_status()
+                old_result = response.json()
+
+                if not old_result.get("success"):
+                    raise RuntimeError(
+                        f"歷史 API 查詢失敗：{old_result.get('message', '')}"
+                    )
+
+                old_records = old_result.get("data") or []
+                if not isinstance(old_records, list):
+                    raise RuntimeError("歷史 API 的 data 欄位不是清單。")
+
+                pdf_pattern = re.compile(r"[A-Za-z0-9_-]+\.pdf", re.IGNORECASE)
+                for item in old_records:
+                    if not isinstance(item, dict):
+                        continue
+                    if normalize_cell(item.get("companY_ID")) != code:
+                        continue
+
+                    first_pdf = normalize_cell(item.get("filE_NAME"))
+                    edit_pdf = normalize_cell(item.get("filE_NAME2"))
+                    records.append({
+                        "shortName": normalize_cell(item.get("companY_ABBR_NAME")),
+                        "sector": normalize_cell(item.get("name")),
+                        "legacyFirstPdf": first_pdf if pdf_pattern.fullmatch(first_pdf) else "",
+                        "legacyEditPdf": edit_pdf if pdf_pattern.fullmatch(edit_pdf) else "",
+                    })
+
+                print(f"    歷史 API /old 回傳 {len(old_records)} 筆")
+                result = {**result, "data": records, "count": len(records)}
     api_success = False
     returned_count = 0
     message = ""
@@ -278,7 +340,12 @@ for row in all_rows:
         excluded_name += 1
         continue
 
-    if ONLY_DOWNLOADABLE and not (has_valid_uuid(first_id) or has_valid_uuid(edit_id)):
+    if ONLY_DOWNLOADABLE and not (
+        has_valid_uuid(first_id)
+        or has_valid_uuid(edit_id)
+        or row.get("legacyFirstPdf")
+        or row.get("legacyEditPdf")
+    ):
         excluded_no_uuid += 1
         continue
 
@@ -293,7 +360,8 @@ for row in all_rows:
         if key not in fieldnames:
             fieldnames.append(key)
 for key in ["code", "inputCompanyName", "reportYear", "shortName", "name", "sector",
-            "twFirstReportDownloadId", "twEditReportDownloadId"]:
+            "twFirstReportDownloadId", "twEditReportDownloadId",
+            "legacyFirstPdf", "legacyEditPdf"]:
     if key not in fieldnames:
         fieldnames.append(key)
 
