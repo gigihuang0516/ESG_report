@@ -18,16 +18,12 @@ def load_company_catalog():
     workbook = load_workbook(CATALOG_PATH, read_only=True, data_only=True)
     try:
         sheet = workbook["上市公司"]
-        return list(
-            sheet.iter_rows(
-                min_row=2, max_col=3, values_only=True
-            )
-        )
+        return list(sheet.iter_rows(min_row=2, max_col=3, values_only=True))
     finally:
         workbook.close()
 
 
-def prepare_crawler_job(year, selected_codes, companies):
+def prepare_crawler_job(year, selected_codes, companies, sectors):
     timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
     job_dir = BASE_DIR / "執行結果" / f"{year}年" / f"爬蟲_{timestamp}"
     job_dir.mkdir(parents=True)
@@ -50,10 +46,10 @@ def prepare_crawler_job(year, selected_codes, companies):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "公司清單"
-    sheet.append(["證券代碼", "公司名稱"])
+    sheet.append(["證券代碼", "公司名稱", "產業"])
 
     for code in selected_codes:
-        sheet.append([str(code), companies[code]])
+        sheet.append([str(code), companies[code], sectors.get(code, "")])
 
     workbook.save(job_dir / "公司清單.xlsx")
     workbook.close()
@@ -93,6 +89,8 @@ def run_crawler(job_dir, filename, progress, start, end, label):
         progress.progress(end, text=f"{label}程序已結束")
 
     return return_code, log_path
+
+
 st.title("永續報告書爬蟲")
 year = st.selectbox("報告年度", list(range(2025, 2014, -1)))
 
@@ -101,8 +99,12 @@ if not CATALOG_PATH.is_file():
     st.stop()
 
 catalog = load_company_catalog()
+sectors = {
+    str(code).strip(): sector
+    for code, _, sector in catalog
+    if code is not None
+}
 industries = sorted({sector for _, _, sector in catalog if sector})
-
 industry = st.selectbox("產業", ["全部產業", *industries])
 
 companies = {
@@ -123,7 +125,7 @@ if st.button("開始爬蟲", disabled=not selected_codes):
     st.session_state.pop("crawler_job", None)
 
     try:
-        job_dir = prepare_crawler_job(year, selected_codes, companies)
+        job_dir = prepare_crawler_job(year, selected_codes, companies, sectors)
         st.session_state["crawler_job"] = (job_dir, year)
         progress = st.progress(0, text="準備查詢…")
 
@@ -132,7 +134,7 @@ if st.button("開始爬蟲", disabled=not selected_codes):
         )
 
         if query_code != 0:
-            st.error(f"查詢失敗，請查看 {query_log.name}。")
+            st.error(f"查詢失敗，請展開下方的查詢紀錄。")
         else:
             download_code, download_log = run_crawler(
                 job_dir, "03_下載PDF.py", progress, 50, 100, "下載"
@@ -147,7 +149,6 @@ if st.button("開始爬蟲", disabled=not selected_codes):
         st.error(f"準備檔案或執行爬蟲時出錯：{error}")
 
 job = st.session_state.get("crawler_job")
-
 if job is not None:
     job_dir, job_year = job
     pdf_dir = job_dir / "PDF" / str(job_year)
@@ -155,7 +156,7 @@ if job is not None:
     log_path = pdf_dir / "download_log.csv"
 
     st.caption(f"本次執行資料夾：{job_dir}")
-    
+
     query_log = job_dir / "02_篩選報告書_執行紀錄.txt"
     if query_log.is_file():
         with st.expander("查看查詢紀錄（02）"):
@@ -177,7 +178,6 @@ if job is not None:
             file_name=zip_path.name,
             mime="application/zip",
         )
-
     elif len(pdf_files) == 1:
         pdf = pdf_files[0]
         st.download_button(
@@ -186,7 +186,6 @@ if job is not None:
             file_name=pdf.name,
             mime="application/pdf",
         )
-
     elif log_path.is_file():
         st.warning("本次沒有成功下載的 PDF，請查看下載紀錄。")
 
