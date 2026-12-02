@@ -252,11 +252,24 @@ for index, row in enumerate(rows, start=1):
     result_text = ""
 
     try:
-        response = session.get(
-            download_url,
-            params=download_params,
-            timeout=TIMEOUT_SECONDS,
-        )
+            response = session.get(
+                download_url,
+                params=download_params,
+                timeout=TIMEOUT_SECONDS,
+            )
+        except requests.exceptions.SSLError:
+            # 目前已核對的官方備援來源：台積電 2021 年中文完整版
+            if not (code == "2330" and report_year == "2021"
+                    and (legacy_first or legacy_edit)):
+                raise
+
+            print("    歷史下載站 SSL 連線失敗，改從台積電官網下載。")
+            version = "公司官網中文版"
+            response = session.get(
+                "https://esg.tsmc.com/download/file/"
+                "2021_sustainabilityReport/chinese/c-all.pdf",
+                timeout=TIMEOUT_SECONDS,
+            )
         status_code = response.status_code
         content_type = response.headers.get("Content-Type", "")
         response.raise_for_status()
