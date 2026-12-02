@@ -170,20 +170,48 @@ for index, row in enumerate(rows, start=1):
     )
     report_year = normalize_cell(row.get("reportYear")) or str(YEAR)
 
-    first_id = row.get("twFirstReportDownloadId", "")
-    edit_id = row.get("twEditReportDownloadId", "")
+    first_id = normalize_cell(row.get("twFirstReportDownloadId"))
+    edit_id = normalize_cell(row.get("twEditReportDownloadId"))
 
-    if PREFER_EDIT_VERSION and valid_uuid(edit_id):
-        download_id = edit_id.strip()
+    legacy_first = normalize_cell(row.get("legacyFirstPdf"))
+    legacy_edit = normalize_cell(row.get("legacyEditPdf"))
+    pdf_pattern = r"[A-Za-z0-9_-]+\.pdf"
+
+    if not re.fullmatch(pdf_pattern, legacy_first, re.IGNORECASE):
+        legacy_first = ""
+    if not re.fullmatch(pdf_pattern, legacy_edit, re.IGNORECASE):
+        legacy_edit = ""
+
+    download_url = FILE_URL
+
+    if legacy_first or legacy_edit:
+        # ESG 數位平台的歷史報告下載按鈕使用這個網址。
+        download_url = "https://mopsov.twse.com.tw/server-java/FileDownLoad"
+
+        if legacy_edit and (PREFER_EDIT_VERSION or not legacy_first):
+            legacy_filename = legacy_edit
+            version = "修正版"
+        else:
+            legacy_filename = legacy_first
+            version = "初次申報版"
+
+        download_params = {
+            "step": 9,
+            "filePath": "/home/html/nas/protect/t100/",
+            "fileName": legacy_filename,
+        }
+    elif PREFER_EDIT_VERSION and valid_uuid(edit_id):
+        download_params = {"id": edit_id}
         version = "修正版"
     elif valid_uuid(first_id):
-        download_id = first_id.strip()
+        download_params = {"id": first_id}
         version = "初次申報版"
     elif valid_uuid(edit_id):
-        download_id = edit_id.strip()
+        download_params = {"id": edit_id}
         version = "修正版（初次版無效）"
     else:
-        print(f"[{index}/{len(rows)}] 略過：{code} {name}，沒有有效 UUID")
+        reason = "略過：沒有有效的中文 PDF 下載資料"
+        print(f"[{index}/{len(rows)}] {code} {name}，{reason}")
         logs.append({
             "公司代號": code,
             "公司名稱": name,
@@ -192,10 +220,11 @@ for index, row in enumerate(rows, start=1):
             "HTTP狀態碼": "",
             "Content-Type": "",
             "檔案大小(bytes)": 0,
-            "結果": "略過：沒有有效 UUID",
-            "檔案路徑": ""
+            "結果": reason,
+            "檔案路徑": "",
         })
         continue
+
 
     filename = safe_filename(f"{code}_{name}_{report_year}.pdf")
     filepath = SAVE_DIR / filename
@@ -224,9 +253,9 @@ for index, row in enumerate(rows, start=1):
 
     try:
         response = session.get(
-            FILE_URL,
-            params={"id": download_id},
-            timeout=TIMEOUT_SECONDS
+            download_url,
+            params=download_params,
+            timeout=TIMEOUT_SECONDS,
         )
         status_code = response.status_code
         content_type = response.headers.get("Content-Type", "")
