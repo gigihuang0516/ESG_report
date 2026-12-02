@@ -200,9 +200,23 @@ for index, company in enumerate(companies, start=1):
 
     status_code = ""
     api_count = ""
-    records = result.get("data")
+    api_success = False
+    returned_count = 0
+    message = ""
+    query_status = ""
 
-    if result.get("success") and (records is None or isinstance(records, list)):
+    try:
+        response = session.post(API_URL, json=payload, timeout=TIMEOUT_SECONDS)
+        status_code = response.status_code
+        response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise RuntimeError("API 回傳內容不是有效 JSON。") from exc
+
+        records = result.get("data")
+
+        if result.get("success") and (records is None or isinstance(records, list)):
             records = list(records or [])
             has_chinese_pdf = any(
                 isinstance(row, dict)
@@ -256,19 +270,6 @@ for index, company in enumerate(companies, start=1):
 
                 print(f"    歷史 API /old 回傳 {len(old_records)} 筆")
                 result = {**result, "data": records, "count": len(records)}
-    api_success = False
-    returned_count = 0
-    message = ""
-    query_status = ""
-
-    try:
-        response = session.post(API_URL, json=payload, timeout=TIMEOUT_SECONDS)
-        status_code = response.status_code
-        response.raise_for_status()
-        try:
-            result = response.json()
-        except ValueError as exc:
-            raise RuntimeError("API 回傳內容不是有效 JSON。") from exc
 
         api_success = bool(result.get("success", False))
         message = str(result.get("message", "") or "")
